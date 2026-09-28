@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestRepeatedLineFilter(t *testing.T) {
@@ -46,7 +47,7 @@ func TestPathLineGroupFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, output, "FooController.cs (12)")
-	assertContains(t, output, "... <8 more>")
+	assertContains(t, output, "10..12: repeated match (3 lines)")
 	assertContains(t, output, "BarPresenter.cs (6)")
 	assertContains(t, output, "filters=PathLineGroup")
 }
@@ -65,7 +66,7 @@ func TestDirectoryGroupFilter(t *testing.T) {
 	}
 	assertContains(t, output, "$root=C:/WorkSpace/ProjectMaid/Assets/Accelix/Scripts/Domain/CookStation")
 	assertContains(t, output, "$root/A/ (12)")
-	assertContains(t, output, "... <4 more>")
+	assertContains(t, output, "  File11.cs")
 	assertContains(t, output, "filters=DirectoryGroup")
 }
 func TestCommonPrefixFilter(t *testing.T) {
@@ -113,6 +114,55 @@ func TestNormalizeRemovesAnsiAndNul(t *testing.T) {
 		t.Fatalf("expected control chars removed:\n%s", output)
 	}
 	assertContains(t, output, "error")
+}
+
+func TestPathLineGroupDefinesEveryAlias(t *testing.T) {
+	output, err := Reduce("./cmd/a.go:1:x\n./cmd/a.go:2:y\n./cmd/b.go:3:z\n./cmd/b.go:4:w\n", DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, "$root") {
+		t.Fatalf("short root must not be aliased without a definition:\n%s", output)
+	}
+	assertContains(t, output, "cmd/a.go (2)")
+}
+
+func TestPathLineGroupSkipsMixedOutput(t *testing.T) {
+	input := "C:/WorkSpace/proj/src/a.go:1:x\nsome context line\nC:/WorkSpace/proj/src/a.go:2:y\nC:/WorkSpace/proj/src/b.go:3:z\n"
+	output, err := Reduce(input, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, "PathLineGroup") {
+		t.Fatalf("mixed output must keep its original order:\n%s", output)
+	}
+	assertContains(t, output, "some context line")
+}
+
+func TestUnchangedOutputHasNoSummary(t *testing.T) {
+	output, err := Reduce("On branch master\nnothing to commit\n", DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "On branch master\nnothing to commit\n" {
+		t.Fatalf("unchanged output must pass through as-is:\n%q", output)
+	}
+}
+
+func TestCharLimitKeepsValidUTF8(t *testing.T) {
+	options := DefaultOptions()
+	options.MaxChars = 100
+	lines := []string{}
+	for i := 0; i < 20; i++ {
+		lines = append(lines, "한글 출력 줄 "+strconv.Itoa(i*7))
+	}
+	output, err := Reduce(strings.Join(lines, "\n"), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(output) {
+		t.Fatalf("char limit split a rune:\n%q", output)
+	}
 }
 
 func assertContains(t *testing.T, value string, want string) {

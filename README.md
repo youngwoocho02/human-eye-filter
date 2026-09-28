@@ -41,20 +41,14 @@ curl -fsSL https://raw.githubusercontent.com/youngwoocho02/human-eye-filter/mast
 ```
 ## Quick Start
 
-Register the agent hook once. After that, agents are warned when a shell command does not use `hef`.
-
-```sh
-hef setup --agent all
-```
-Use `hef` on commands that may produce long output:
+Pipe any command whose output may be long through `hef`:
 
 ```sh
 some-command | hef
 ```
-For rare cases where piping through `hef` is not appropriate, add an explicit opt-out marker such as `[no-hef]`, `--no-hef`, or `# no-hef`.
 ## What Changes
 
-`hef` runs seven collapsing passes, applying each only when it makes the result shorter, then appends a one-line summary footer. Every example below is real `hef` output.
+`hef` runs seven collapsing passes, applying each only when it makes the result shorter, then appends a one-line summary footer. When nothing gets shorter, the input passes through unchanged with no footer. Every example below is real `hef` output.
 
 ### 1. Repeated lines
 
@@ -100,7 +94,7 @@ filters=SequentialRange lines=6->1 chars=125->35
 
 ### 3. Grep-style results grouped by file
 
-`path:line:text` hits group under each file, the shared workspace path is hoisted into a `$root` alias, and long hit lists are capped.
+`path:line:text` hits group under each file, the shared workspace path is hoisted into a `$root` alias, and every hit is kept. Grouping applies only when every line is a `path:line` hit, so mixed output keeps its original order.
 
 ```text
 C:/WorkSpace/proj/src/app/main.go:10:func main() {
@@ -115,17 +109,17 @@ C:/WorkSpace/proj/src/db/store.go:30:func Open() {
 ```text
 $root=C:/WorkSpace/proj/src
 $root/app/main.go (5)
-  10: func main() {
-  25: return
-  41: log.Fatal(err)
-  58: os.Exit(1)
-  ... <1 more>
+  10:func main() {
+  25:return
+  41:log.Fatal(err)
+  58:os.Exit(1)
+  77:}
 $root/db/store.go (2)
-  12: type Store struct {
-  30: func Open() {
+  12:type Store struct {
+  30:func Open() {
 
 --- hef summary ---
-filters=PathLineGroup lines=7->10 chars=341->203
+filters=PathLineGroup lines=7->10 chars=341->189
 ```
 
 ### 4. File lists grouped by directory
@@ -249,32 +243,13 @@ filters=BoundedSample lines=15->17 chars=386->394
 
 The `ERROR` line is rescued into the `## important` block, so a failure never gets silently dropped.
 
-Before any pass runs, input is normalized: ANSI color escapes, NUL bytes, and CR/CRLF line endings are stripped. Every run also appends a `--- hef summary ---` footer reporting which filters fired and the line/character reduction.
+Before any pass runs, input is normalized: ANSI color escapes, NUL bytes, CR/CRLF line endings, and trailing whitespace are stripped. When any filter fires, a `--- hef summary ---` footer reports which filters fired and the line/character reduction.
 ## Update
 
 ```sh
 hef update
 hef update --check
 ```
-## Agent Setup
-
-`hef setup` writes the hook or plugin files for supported agents.
-
-Supported agents:
-
-- `claude` writes a Claude Code `PreToolUse` hook script.
-- `codex` writes a Codex `PreToolUse` hook script.
-- `opencode` writes an OpenCode `tool.execute.before` plugin.
-
-The generated hook/plugin does not rewrite commands. It blocks the tool call with a warning unless the command already uses `hef` or includes an explicit opt-out marker.
-
-Remove the generated setup:
-
-```sh
-hef setup --agent all --remove
-```
-Only shell-command tools are covered. Direct file-read, browser, image, and other non-shell tools are not piped through `hef`.
-
 ## Options
 
 | Flag                | Default   | Description                                    |

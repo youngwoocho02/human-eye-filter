@@ -41,20 +41,14 @@ curl -fsSL https://raw.githubusercontent.com/youngwoocho02/human-eye-filter/mast
 ```
 ## クイックスタート
 
-エージェントのフックを一度登録すれば完了です。その後、エージェントが `hef` なしでシェルコマンドを実行しようとすると警告します。
-
-```sh
-hef setup --agent all
-```
-長い出力が予想されるコマンドには `hef` を付けます。
+出力が長くなりそうなコマンドの後ろに `hef` を付けます。
 
 ```sh
 some-command | hef
 ```
-本当にまれな例外では、`[no-hef]`、`--no-hef`、`# no-hef` のような明示的な opt-out マーカーを入れます。
 ## どう縮むか
 
-`hef` は 7 つの折りたたみパスを実行し、各パスは結果が実際に短くなる場合のみ適用され、最後に 1 行のサマリーフッターを付加します。以下の例はすべて実際の `hef` 出力です。
+`hef` は 7 つの折りたたみパスを実行し、各パスは結果が実際に短くなる場合のみ適用され、最後に 1 行のサマリーフッターを付加します。何も短くならなかった場合は、入力をフッターなしでそのまま出力します。以下の例はすべて実際の `hef` 出力です。
 
 ### 1. 繰り返し行
 
@@ -100,7 +94,7 @@ filters=SequentialRange lines=6->1 chars=125->35
 
 ### 3. Grep 形式の結果をファイルごとにグループ化
 
-`path:line:text` 形式のヒットはファイルごとにまとめられ、共有するワークスペースのパスは `$root` エイリアスに引き上げられ、長いヒット一覧は一定数で打ち切られます。
+`path:line:text` 形式のヒットはファイルごとにまとめられ、共有するワークスペースのパスは `$root` エイリアスに引き上げられ、すべてのヒットがそのまま残ります。すべての行が `path:line` 形式のときだけまとめるため、他の行が混ざった出力は元の順序を保ちます。
 
 ```text
 C:/WorkSpace/proj/src/app/main.go:10:func main() {
@@ -115,17 +109,17 @@ C:/WorkSpace/proj/src/db/store.go:30:func Open() {
 ```text
 $root=C:/WorkSpace/proj/src
 $root/app/main.go (5)
-  10: func main() {
-  25: return
-  41: log.Fatal(err)
-  58: os.Exit(1)
-  ... <1 more>
+  10:func main() {
+  25:return
+  41:log.Fatal(err)
+  58:os.Exit(1)
+  77:}
 $root/db/store.go (2)
-  12: type Store struct {
-  30: func Open() {
+  12:type Store struct {
+  30:func Open() {
 
 --- hef summary ---
-filters=PathLineGroup lines=7->10 chars=341->203
+filters=PathLineGroup lines=7->10 chars=341->189
 ```
 
 ### 4. ファイル一覧をディレクトリごとにグループ化
@@ -249,32 +243,13 @@ filters=BoundedSample lines=15->17 chars=386->394
 
 `ERROR` 行は `## important` ブロックに救い出されるため、失敗が静かに消えることはありません。
 
-いずれのパスが実行される前に、入力は正規化されます。ANSI カラーエスケープ、NUL バイト、CR/CRLF 改行が除去されます。また毎回の実行で、どのフィルタが動作し行数・文字数がどれだけ削減されたかを示す `--- hef summary ---` フッターが出力末尾に付加されます。
+いずれのパスが実行される前に、入力は正規化されます。ANSI カラーエスケープ、NUL バイト、CR/CRLF 改行、行末の空白が除去されます。いずれかのフィルタが動作した場合、どのフィルタが動作し行数・文字数がどれだけ削減されたかを示す `--- hef summary ---` フッターが出力末尾に付加されます。
 ## アップデート
 
 ```sh
 hef update
 hef update --check
 ```
-## エージェント設定
-
-`hef setup` は対応エージェントのフックやプラグインファイルを書き込みます。
-
-対応エージェント:
-
-- `claude`: Claude Code `PreToolUse` フックスクリプトを書き込みます。
-- `codex`: OpenAI Codex `PreToolUse` フックスクリプトを書き込みます。
-- `opencode`: OpenCode `tool.execute.before` プラグインを書き込みます。
-
-生成されたフック/プラグインはコマンドを書き換えません。コマンドに `hef` がなく、明示的な opt-out マーカーもない場合は警告でツール呼び出しを止めます。
-
-削除:
-
-```sh
-hef setup --agent all --remove
-```
-対象はシェルコマンドツールだけです。直接のファイル読み取り、ブラウザ、画像、その他の非シェルツールの出力は `hef` を通りません。
-
 ## オプション
 
 | Flag                | Default   | Description |

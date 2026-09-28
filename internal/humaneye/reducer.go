@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
@@ -65,8 +66,9 @@ func Reduce(input string, options Options) (string, error) {
 		current = next
 		applied = append(applied, "BoundedSample")
 	}
+	// 줄어든 것이 없으면 원문 그대로 내보낸다. 요약 푸터는 짧은 출력에서 순수한 증가분이다.
 	if len(applied) == 0 {
-		applied = append(applied, "None")
+		return input + "\n", nil
 	}
 
 	return current + summary(input, current, applied), nil
@@ -78,7 +80,11 @@ func normalizeInput(input string) string {
 	input = strings.ReplaceAll(input, "\r\n", "\n")
 	input = strings.ReplaceAll(input, "\r", "\n")
 	input = strings.ReplaceAll(input, "\x00", "")
-	return strings.TrimRight(input, "\n")
+	lines := strings.Split(input, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " \t")
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
 func repeatedLineFilter(input string, options Options) (string, bool) {
@@ -131,16 +137,17 @@ func pathLineGroupFilter(input string, options Options) (string, bool) {
 	if len(lines) < 3 {
 		return "", false
 	}
+	// 모든 줄이 path:line 형식일 때만 묶는다. 다른 줄이 섞이면 순서와 문맥이 깨지므로 적용하지 않는다.
 	groups := map[string][]matchLine{}
-	seenByPath := map[string]map[string]bool{}
 	order := []string{}
-	unmatched := []string{}
 	matches := 0
 	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
 		parts := pathLinePattern.FindStringSubmatch(line)
 		if len(parts) == 0 || !looksPathish(parts[1]) {
-			unmatched = append(unmatched, line)
-			continue
+			return "", false
 		}
 		path := strings.ReplaceAll(parts[1], "\\", "/")
 		loc := parts[2]
@@ -150,23 +157,19 @@ func pathLineGroupFilter(input string, options Options) (string, bool) {
 		if _, exists := groups[path]; !exists {
 			order = append(order, path)
 		}
-		key := loc + "\x00" + strings.TrimSpace(parts[4])
-		if seenByPath[path] == nil {
-			seenByPath[path] = map[string]bool{}
-		}
-		if !seenByPath[path][key] {
-			groups[path] = append(groups[path], matchLine{line: loc, text: strings.TrimSpace(parts[4])})
-			seenByPath[path][key] = true
-		}
+		groups[path] = append(groups[path], matchLine{line: loc, text: parts[4]})
 		matches++
 	}
-	if matches < 3 || matches < len(lines)/2 {
+	if matches < 3 {
 		return "", false
 	}
 	sort.Strings(order)
 	root := commonPathRoot(order)
+	if len(root) < 12 {
+		root = ""
+	}
 	out := []string{}
-	if root != "" && len(root) >= 12 {
+	if root != "" {
 		out = append(out, "$root="+root)
 	}
 	for _, path := range order {
@@ -176,16 +179,9 @@ func pathLineGroupFilter(input string, options Options) (string, bool) {
 		}
 		items := groups[path]
 		out = append(out, fmt.Sprintf("%s (%d)", display, len(items)))
-		for _, item := range takeMatchLines(items, 4) {
-			out = append(out, fmt.Sprintf("  %s: %s", item.line, item.text))
+		for _, item := range items {
+			out = append(out, fmt.Sprintf("  %s:%s", item.line, item.text))
 		}
-		if len(items) > 4 {
-			out = append(out, fmt.Sprintf("  ... <%d more>", len(items)-4))
-		}
-	}
-	if len(unmatched) > 0 && len(unmatched) <= 8 {
-		out = append(out, "## unmatched")
-		out = append(out, unmatched...)
 	}
 	return strings.Join(out, "\n"), true
 }
@@ -226,11 +222,8 @@ func directoryGroupFilter(input string, options Options) (string, bool) {
 		out = append(out, fmt.Sprintf("%s/ (%d)", strings.TrimRight(display, "/"), len(groups[dir])))
 		files := append([]string{}, groups[dir]...)
 		sort.Strings(files)
-		for _, file := range take(files, 8) {
+		for _, file := range files {
 			out = append(out, "  "+file)
-		}
-		if len(files) > 8 {
-			out = append(out, fmt.Sprintf("  ... <%d more>", len(files)-8))
 		}
 	}
 	return strings.Join(out, "\n"), true
@@ -316,7 +309,11 @@ func boundedSampleFilter(input string, options Options) (string, bool) {
 	out = append(out, fmt.Sprintf("... <omitted %d lines>", omittedCount(len(lines), head, tail)))
 	result := strings.Join(out, "\n")
 	if len(result) > maxChars {
-		result = result[:maxChars-32] + "\n... <char limit reached>"
+		cut := maxChars - 32
+		for cut > 0 && !utf8.RuneStart(result[cut]) {
+			cut--
+		}
+		result = result[:cut] + "\n... <char limit reached>"
 	}
 	return result, true
 }
@@ -377,16 +374,6 @@ func linesOf(input string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimRight(input, "\n"), "\n")
-}
-
-func takeMatchLines(values []matchLine, count int) []matchLine {
-	if count < 0 {
-		count = 0
-	}
-	if len(values) <= count {
-		return append([]matchLine{}, values...)
-	}
-	return append([]matchLine{}, values[:count]...)
 }
 
 func looksPathish(value string) bool {

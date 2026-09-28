@@ -41,20 +41,14 @@ curl -fsSL https://raw.githubusercontent.com/youngwoocho02/human-eye-filter/mast
 ```
 ## 빠른 사용
 
-에이전트 훅을 한 번 등록하면 끝입니다. 이후 에이전트가 `hef` 없이 셸 명령을 실행하려 하면 경고합니다.
-
-```sh
-hef setup --agent all
-```
-긴 출력이 예상되는 명령에는 `hef`를 붙입니다.
+출력이 길 수 있는 명령 뒤에 `hef`를 붙입니다.
 
 ```sh
 some-command | hef
 ```
-정말 드문 경우 `hef`를 붙이면 안 되는 명령은 `[no-hef]`, `--no-hef`, `# no-hef` 같은 명시적 우회 표식을 넣습니다.
 ## 어떻게 줄어드나
 
-`hef`는 7개의 접기 패스를 실행하며, 각 패스는 결과가 실제로 짧아질 때만 적용되고, 마지막에 한 줄짜리 요약 푸터를 붙입니다. 아래 예시는 모두 실제 `hef` 출력입니다.
+`hef`는 7개의 접기 패스를 실행하며, 각 패스는 결과가 실제로 짧아질 때만 적용되고, 마지막에 한 줄짜리 요약 푸터를 붙입니다. 짧아진 것이 없으면 입력을 푸터 없이 그대로 내보냅니다. 아래 예시는 모두 실제 `hef` 출력입니다.
 
 ### 1. 반복되는 줄
 
@@ -100,7 +94,7 @@ filters=SequentialRange lines=6->1 chars=125->35
 
 ### 3. Grep 스타일 결과 파일별 그룹화
 
-`path:line:text` 형태의 결과는 파일별로 묶이고, 공유하는 작업 공간 경로는 `$root` 별칭으로 끌어올려지며, 긴 결과 목록은 일정 개수에서 잘립니다.
+`path:line:text` 형태의 결과는 파일별로 묶이고, 공유하는 작업 공간 경로는 `$root` 별칭으로 끌어올려지며, 모든 결과를 그대로 남깁니다. 모든 줄이 `path:line` 결과일 때만 묶으므로, 다른 줄이 섞인 출력은 원래 순서를 유지합니다.
 
 ```text
 C:/WorkSpace/proj/src/app/main.go:10:func main() {
@@ -115,17 +109,17 @@ C:/WorkSpace/proj/src/db/store.go:30:func Open() {
 ```text
 $root=C:/WorkSpace/proj/src
 $root/app/main.go (5)
-  10: func main() {
-  25: return
-  41: log.Fatal(err)
-  58: os.Exit(1)
-  ... <1 more>
+  10:func main() {
+  25:return
+  41:log.Fatal(err)
+  58:os.Exit(1)
+  77:}
 $root/db/store.go (2)
-  12: type Store struct {
-  30: func Open() {
+  12:type Store struct {
+  30:func Open() {
 
 --- hef summary ---
-filters=PathLineGroup lines=7->10 chars=341->203
+filters=PathLineGroup lines=7->10 chars=341->189
 ```
 
 ### 4. 디렉터리별 파일 목록 그룹화
@@ -249,32 +243,13 @@ filters=BoundedSample lines=15->17 chars=386->394
 
 `ERROR` 줄이 `## important` 블록으로 건져올려져, 실패가 조용히 사라지지 않습니다.
 
-어떤 패스가 돌기 전에 입력은 정규화됩니다. ANSI 색상 이스케이프, NUL 바이트, CR/CRLF 줄바꿈이 제거됩니다. 또한 매 실행마다 어떤 필터가 동작했고 줄/문자 수가 얼마나 줄었는지 알려주는 `--- hef summary ---` 푸터가 출력 끝에 붙습니다.
+어떤 패스가 돌기 전에 입력은 정규화됩니다. ANSI 색상 이스케이프, NUL 바이트, CR/CRLF 줄바꿈, 줄 끝 공백이 제거됩니다. 필터가 하나라도 동작하면 어떤 필터가 동작했고 줄/문자 수가 얼마나 줄었는지 알려주는 `--- hef summary ---` 푸터가 출력 끝에 붙습니다.
 ## 업데이트
 
 ```sh
 hef update
 hef update --check
 ```
-## 에이전트 설정
-
-`hef setup`은 지원 에이전트의 훅이나 플러그인 파일을 작성합니다.
-
-지원 에이전트:
-
-- `claude`: Claude Code `PreToolUse` 훅 스크립트를 씁니다.
-- `codex`: OpenAI Codex `PreToolUse` 훅 스크립트를 씁니다.
-- `opencode`: OpenCode `tool.execute.before` 플러그인을 씁니다.
-
-생성된 훅/플러그인은 명령을 자동으로 고쳐 쓰지 않습니다. 명령에 `hef`가 없고 명시적 우회 표식도 없으면 경고로 도구 호출을 막습니다.
-
-제거:
-
-```sh
-hef setup --agent all --remove
-```
-셸 명령 도구만 대상입니다. 직접 파일 읽기, 브라우저, 이미지, 기타 비셸 도구 출력은 `hef`를 거치지 않습니다.
-
 ## 옵션
 
 | Flag                | Default   | Description |
