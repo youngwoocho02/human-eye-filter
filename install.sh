@@ -23,8 +23,13 @@ mkdir -p "$INSTALL_DIR"
 URL="https://github.com/${REPO}/releases/latest/download/hef-${OS}-${ARCH}"
 
 echo "Downloading hef for ${OS}/${ARCH}..."
-curl -fsSL "$URL" -o "$INSTALL_DIR/hef"
-chmod +x "$INSTALL_DIR/hef"
+DOWNLOAD="$(mktemp "$INSTALL_DIR/.hef.XXXXXX")"
+trap 'rm -f "$DOWNLOAD"' EXIT
+trap 'exit 1' HUP INT TERM
+curl -fsSL "$URL" -o "$DOWNLOAD"
+chmod +x "$DOWNLOAD"
+mv -f "$DOWNLOAD" "$INSTALL_DIR/hef"
+trap - EXIT HUP INT TERM
 
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;

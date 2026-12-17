@@ -19,7 +19,6 @@ var (
 type versionCache struct {
 	CheckedAt int64  `json:"checked_at"`
 	Latest    string `json:"latest,omitempty"`
-	Outdated  bool   `json:"outdated,omitempty"`
 }
 
 func cacheFilePath() string {
@@ -53,7 +52,7 @@ func saveCache(path string, cache *versionCache) {
 }
 
 func printUpdateNotice() {
-	if Version == "dev" {
+	if !releaseTagPattern.MatchString(Version) {
 		return
 	}
 
@@ -64,42 +63,24 @@ func printUpdateNotice() {
 
 	now := time.Now().Unix()
 	cache, _ := loadCache(path)
-	latestNotice := ""
-	if cache != nil && cache.Outdated && cache.Latest != "" && cache.Latest != Version {
-		latestNotice = cache.Latest
+	if cache == nil {
+		cache = &versionCache{}
 	}
-
-	if cache != nil && now-cache.CheckedAt < int64(checkInterval.Seconds()) {
-		if latestNotice != "" {
-			printNotice(Version, latestNotice)
-		}
+	if cache.CheckedAt <= now && cache.CheckedAt > now-int64(checkInterval.Seconds()) {
 		return
 	}
 
 	release, err := fetchLatestReleaseFn()
-	if err != nil {
-		if cache != nil {
-			cache.CheckedAt = now
-			saveCache(path, cache)
-		} else {
-			saveCache(path, &versionCache{CheckedAt: now})
+	if err == nil {
+		latest := release.TagName
+		newNotice := !releaseTagPattern.MatchString(cache.Latest) || isNewerRelease(cache.Latest, latest)
+		if newNotice && isNewerRelease(Version, latest) {
+			printNotice(Version, latest)
+			cache.Latest = latest
 		}
-		if latestNotice != "" {
-			printNotice(Version, latestNotice)
-		}
-		return
 	}
-
-	nextCache := &versionCache{
-		CheckedAt: now,
-		Latest:    release.TagName,
-		Outdated:  release.TagName != "" && release.TagName != Version,
-	}
-	saveCache(path, nextCache)
-
-	if nextCache.Outdated {
-		printNotice(Version, release.TagName)
-	}
+	cache.CheckedAt = now
+	saveCache(path, cache)
 }
 
 func printNotice(current, latest string) {
