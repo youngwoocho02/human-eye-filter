@@ -106,7 +106,7 @@ func TestUpdateNoticeOnlyReportsNewerTags(t *testing.T) {
 		Version, fetchLatestReleaseFn, updateNoticeWriter = previousVersion, previousFetch, previousWriter
 	})
 	var notices bytes.Buffer
-	Version, updateNoticeWriter = "v0.5.0", &notices
+	Version, updateNoticeWriter = "v0.5.0+local", &notices
 	tag := "v0.6.0"
 	fetchLatestReleaseFn = func() (*ghRelease, error) {
 		return &ghRelease{TagName: tag}, nil

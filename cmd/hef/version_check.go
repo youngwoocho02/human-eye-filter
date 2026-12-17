@@ -52,7 +52,7 @@ func saveCache(path string, cache *versionCache) {
 }
 
 func printUpdateNotice() {
-	if !releaseTagPattern.MatchString(Version) {
+	if !releaseTagPattern.MatchString(installedVersion()) {
 		return
 	}
 
@@ -74,7 +74,7 @@ func printUpdateNotice() {
 	if err == nil {
 		latest := release.TagName
 		newNotice := !releaseTagPattern.MatchString(cache.Latest) || isNewerRelease(cache.Latest, latest)
-		if newNotice && isNewerRelease(Version, latest) {
+		if newNotice && isNewerRelease(installedVersion(), latest) {
 			printNotice(Version, latest)
 			cache.Latest = latest
 		}

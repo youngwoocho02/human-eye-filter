@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -37,6 +38,11 @@ type ghAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Digest             string `json:"digest"`
+}
+
+func installedVersion() string {
+	tag, _, _ := strings.Cut(Version, "+")
+	return tag
 }
 
 func isNewerRelease(current, latest string) bool {
@@ -66,7 +72,7 @@ func runUpdate(args []string, stdout, stderr io.Writer) (int, error) {
 		return 1, fmt.Errorf("failed to check for updates: %w", err)
 	}
 
-	current := Version
+	current := installedVersion()
 	latest := release.TagName
 	if current != "dev" && !releaseTagPattern.MatchString(current) {
 		return 1, fmt.Errorf("invalid current version %q", current)
