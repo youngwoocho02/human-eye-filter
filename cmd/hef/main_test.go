@@ -20,6 +20,16 @@ func TestReadBoundedTrimsUTF8(t *testing.T) {
 	}
 }
 
+func TestReadBoundedRetainsLastFailure(t *testing.T) {
+	for n := 0; n < 80; n++ {
+		raw := "start\n" + strings.Repeat("a", n+32) + "\nfatal: end"
+		input, err := readBounded(strings.NewReader(raw), 32)
+		if err != nil || !strings.HasPrefix(string(input), raw[:16]) || !strings.HasSuffix(string(input), raw[len(raw)-16:]) {
+			t.Fatalf("wrong boundaries: %q %v", input, err)
+		}
+	}
+}
+
 func TestReadBoundedReportsOmittedBytes(t *testing.T) {
 	input, err := readBounded(strings.NewReader("1234567890"), 4)
 	if err != nil {

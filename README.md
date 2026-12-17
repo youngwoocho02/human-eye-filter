@@ -48,7 +48,7 @@ some-command | hef
 ```
 ## What Changes
 
-`hef` runs seven collapsing passes, applying each only when it makes the result shorter, then appends a one-line summary footer. When nothing gets shorter, the input passes through unchanged with no footer. Every example below is real `hef` output.
+`hef` normalizes line endings, removes ANSI escape sequences, NUL bytes and trailing whitespace, then applies each reduction only when it shortens the result. It adds a `--- hef summary ---` footer with the filters used and line and character counts only when the body and footer together are shorter than the normalized input and fit within both output limits. Every example below shows actual `hef` output.
 
 ### 1. Repeated lines
 
@@ -171,9 +171,6 @@ $prefix1alpha.bin
 $prefix1beta.log
 $prefix1gamma.tmp
 $prefix1delta.dat
-
---- hef summary ---
-filters=CommonPrefix lines=4->5 chars=154->109
 ```
 
 ### 6. Dictionary tokens
@@ -191,14 +188,11 @@ $t1=550e8400-e29b-41d4-a716-446655440000
 ref $t1 start
 mid $t1 more
 end $t1 tail
-
---- hef summary ---
-filters=DictionaryToken lines=3->4 chars=138->80
 ```
 
 ### 7. Bounded sampling
 
-When output exceeds the line budget (`-max-lines`), `hef` keeps a head sample and a tail sample, drops the middle, and rescues important lines (`error`, `fatal`, `panic`, ...) that would otherwise be lost. Running `hef -max-lines 10` over these 15 lines, whose 8th line is an error:
+When the output exceeds the line limit (`-max-lines`) or character limit (`-max-chars`), `hef` selects lines from the normalized input, prioritizing `-focus` matches, errors (including Korean error messages), warnings, and lines at the beginning and end. Selected lines stay in their original order. This example passes 15 lines to `hef -max-lines 10`.
 
 ```text
 starting build pipeline
@@ -219,44 +213,32 @@ cleaning temporary workspace
 ```
 
 ```text
-## head
+… <10 lines omitted>
 starting build pipeline
-loading dependency graph
-resolving module versions
-compiling core package
-linking shared objects
-generating documentation
-## important
+optimizing image assets
 ERROR undefined symbol in audio engine
-## tail
-measuring code coverage
-packaging release archive
-signing platform binaries
-uploading to artifact store
-notifying release channel
+running unit tests
 cleaning temporary workspace
-... <omitted 3 lines>
-
---- hef summary ---
-filters=BoundedSample lines=15->17 chars=386->394
 ```
 
-The `ERROR` line is rescued into the `## important` block, so a failure never gets silently dropped.
+Both output limits include the summary when present. Character counts use Unicode code points and exclude the final newline. When the input exceeds `-max-input-bytes`, `hef` retains portions from the beginning and end and marks the omitted middle.
 
-Before any pass runs, input is normalized: ANSI color escapes, NUL bytes, CR/CRLF line endings, and trailing whitespace are stripped. When any filter fires, a `--- hef summary ---` footer reports which filters fired and the line/character reduction.
 ## Update
 
 ```sh
 hef update
 hef update --check
 ```
+
+`hef update --check` checks for a newer version. `hef update` installs only a newer release. It checks the release asset name and verifies the SHA-256 digest when one is provided. The installer scripts and updater download to a temporary file in the installation directory before replacing the existing executable.
+
 ## Options
 
 | Flag                | Default   | Description                                    |
 | ------------------- | --------- | ---------------------------------------------- |
 | `-max-lines`        | `160`     | Maximum output lines.                          |
-| `-max-chars`        | `12000`   | Maximum output characters.                     |
-| `-max-input-bytes`  | `4194304` | Maximum raw input bytes read before reducing.  |
+| `-max-chars`        | `12000`   | Maximum output characters (Unicode code points).                     |
+| `-max-input-bytes`  | `4194304` | Maximum input bytes retained across the beginning and end.  |
 | `-focus`            | _(none)_  | Keywords to keep before generic samples.       |
 | `-raw-on-fail`      | `true`    | Print raw input if reduction fails.            |
 | `-version`          | `false`   | Print version and exit.                        |

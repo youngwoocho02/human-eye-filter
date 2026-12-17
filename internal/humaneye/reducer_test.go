@@ -13,7 +13,9 @@ func TestRepeatedLineFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, output, "loading (x3)")
-	assertContains(t, output, "filters=RepeatedLine")
+	if strings.Contains(output, "hef summary") {
+		t.Fatal("footer would make the output longer than its input")
+	}
 }
 
 func TestSequentialRangeFilter(t *testing.T) {
@@ -100,9 +102,12 @@ func TestBoundedSampleFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertContains(t, output, "## important")
 	assertContains(t, output, "fatal: access denied")
-	assertContains(t, output, "filters=BoundedSample")
+	assertContains(t, output, "35 lines omitted")
+	assertContains(t, output, "line t\nfatal: access denied\nline b")
+	if len(linesOf(output)) > options.MaxLines || strings.Count(output, "fatal: access denied") != 1 {
+		t.Fatalf("incorrect sample: %s", output)
+	}
 }
 
 func TestNormalizeRemovesAnsiAndNul(t *testing.T) {
@@ -163,6 +168,74 @@ func TestCharLimitKeepsValidUTF8(t *testing.T) {
 	if !utf8.ValidString(output) {
 		t.Fatalf("char limit split a rune:\n%q", output)
 	}
+}
+
+func TestLimitsAndDiagnosticPriority(t *testing.T) {
+	input := strings.Repeat("가", 12500) + "\nERROR: cause\n경고: 반복\n실패: 종료\n"
+	for _, chars := range []int{1, 2, 10, 31, 32, 80, 12000} {
+		for _, lines := range []int{1, 2, 3, 10, 160} {
+			out, err := Reduce(input, Options{MaxLines: lines, MaxChars: chars})
+			text := strings.TrimSuffix(out, "\n")
+			if err != nil || !utf8.ValidString(text) || utf8.RuneCountInString(text) > chars || len(linesOf(text)) > lines {
+				t.Fatalf("limit %d/%d failed: %q (%v)", lines, chars, text, err)
+			}
+			if chars >= 31 {
+				assertContains(t, text, "실패: 종료")
+			}
+		}
+	}
+	out, _ := Reduce(input, DefaultOptions())
+	assertContains(t, out, "ERROR: cause")
+	out, _ = Reduce(input, Options{MaxLines: 1, Focus: "cause"})
+	assertContains(t, out, "ERROR: cause")
+}
+
+func TestRepeatedErrorsDoNotDisplaceCause(t *testing.T) {
+	var input strings.Builder
+	for n := 0; n < 170; n++ {
+		input.WriteString(strconv.Itoa(n*7) + "\n")
+	}
+	input.WriteString("fatal: cause\n" + strings.Repeat("error: retry\n", 200))
+	out, _ := Reduce(input.String(), DefaultOptions())
+	assertContains(t, out, "fatal: cause")
+	if strings.Count(out, "error: retry") != 1 {
+		t.Fatalf("repeated diagnostics: %s", out)
+	}
+}
+
+func TestSummaryDoesNotExpandUnicode(t *testing.T) {
+	input := strings.Repeat(strings.Repeat("가", 15)+"\n", 3)
+	out, _ := Reduce(input, DefaultOptions())
+	if utf8.RuneCountInString(out) >= utf8.RuneCountInString(input) {
+		t.Fatalf("expanded output: %q", out)
+	}
+}
+
+func TestBlankLineDoesNotDisplaceText(t *testing.T) {
+	out, _ := Reduce("\nhello", Options{MaxLines: 1})
+	if out != "hello\n" {
+		t.Fatalf("lost text: %q", out)
+	}
+}
+
+func TestLongSingleLineKeepsFocus(t *testing.T) {
+	input := strings.Repeat("한", 300) + "FOCUS" + strings.Repeat("글", 300)
+	out, _ := Reduce(input, Options{MaxChars: 25, Focus: "focus"})
+	assertContains(t, out, "FOCUS")
+}
+
+func TestSharedPartialRune(t *testing.T) {
+	prefix := strings.Repeat("a", 24)
+	out, _ := Reduce(prefix+"가\n"+prefix+"각\n"+prefix+"간", DefaultOptions())
+	if !utf8.ValidString(out) {
+		t.Fatalf("invalid UTF-8: %q", out)
+	}
+}
+
+func TestRangeWithSeveralNumbers(t *testing.T) {
+	out, _ := Reduce("build 53 file 098 OK\nbuild 53 file 099 OK\nbuild 53 file 100 OK\nbuild 54 file 101 OK", DefaultOptions())
+	assertContains(t, out, "build 53 file 098..100 OK")
+	assertContains(t, out, "build 54 file 101 OK")
 }
 
 func assertContains(t *testing.T, value string, want string) {

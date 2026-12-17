@@ -18,7 +18,7 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
-	if code == 0 {
+	if code == 0 && (len(os.Args) == 1 || os.Args[1] != "update") {
 		printUpdateNotice()
 	}
 	os.Exit(code)
@@ -37,7 +37,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) 
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.IntVar(&options.MaxLines, "max-lines", options.MaxLines, "maximum output lines")
 	flags.IntVar(&options.MaxChars, "max-chars", options.MaxChars, "maximum output characters")
-	flags.Int64Var(&options.MaxInputBytes, "max-input-bytes", options.MaxInputBytes, "maximum raw input bytes to read before reducing")
+	flags.Int64Var(&options.MaxInputBytes, "max-input-bytes", options.MaxInputBytes, "maximum raw bytes retained from the beginning and end")
 	flags.StringVar(&options.Focus, "focus", options.Focus, "comma-separated keywords to keep before generic samples")
 	flags.BoolVar(&options.RawOnFail, "raw-on-fail", options.RawOnFail, "print raw input if reduction fails")
 
@@ -87,36 +87,41 @@ func readBounded(reader io.Reader, maxBytes int64) ([]byte, error) {
 		maxBytes = humaneye.DefaultOptions().MaxInputBytes
 	}
 
-	limited := io.LimitReader(reader, maxBytes+1)
-	input, err := io.ReadAll(limited)
-	if err != nil {
-		return nil, err
+	input, err := io.ReadAll(io.LimitReader(reader, maxBytes))
+	if err != nil || int64(len(input)) < maxBytes {
+		return input, err
 	}
-	if int64(len(input)) <= maxBytes {
-		return input, nil
+	split := len(input) / 2
+	for split < len(input)-1 && !utf8.RuneStart(input[split]) {
+		split++
 	}
-
-	omitted := int64(len(input)) - maxBytes
-	buffer := make([]byte, 32*1024)
+	for split > 0 && !utf8.RuneStart(input[split]) {
+		split--
+	}
+	head, tail := input[:split], input[split:]
+	var omitted int64
+	var offset int
 	for {
-		read, readErr := reader.Read(buffer)
-		omitted += int64(read)
-		if readErr == io.EOF {
+		n, err := io.ReadFull(reader, tail)
+		omitted += int64(n)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			offset = n
 			break
 		}
-		if readErr != nil {
-			return nil, readErr
+		if err != nil {
+			return nil, err
 		}
 	}
-
-	input = trimValidUTF8(input[:maxBytes])
-	input = append(input, []byte(fmt.Sprintf("\n... <hef input limit reached: read %d bytes, omitted %d more raw bytes. Narrow the command and rerun; use more specific paths, globs, filters, or counts.>\n", maxBytes, omitted))...)
-	return input, nil
-}
-
-func trimValidUTF8(input []byte) []byte {
-	for len(input) > 0 && !utf8.Valid(input) {
-		input = input[:len(input)-1]
+	if omitted == 0 {
+		return input, nil
 	}
-	return input
+	end := append(tail[offset:len(tail):len(tail)], tail[:offset]...)
+	for len(end) > 0 && !utf8.RuneStart(end[0]) {
+		end = end[1:]
+	}
+	omitted += maxBytes - int64(len(head)+len(end))
+	marker := fmt.Sprintf("\n... <hef input limit reached: omitted %d more raw bytes. Narrow the command or increase -max-input-bytes.>\n", omitted)
+	input = append(head[:len(head):len(head)], marker...)
+	input = append(input, end...)
+	return input, nil
 }

@@ -10,7 +10,6 @@ import (
 )
 
 var ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
-var numberPattern = regexp.MustCompile(`\d+`)
 var pathLinePattern = regexp.MustCompile(`^(.+?):(\d+)(?::(\d+))?:(.*)$`)
 var longTokenPattern = regexp.MustCompile(`(?i)(?:[A-Za-z]:[\\/]|https?://|[./\\])[^\s\]})>,;'"]{24,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
@@ -24,21 +23,19 @@ type matchLine struct {
 	text string
 }
 
-type numericPart struct {
-	prefix string
-	suffix string
-	raw    string
-	value  int
-	width  int
-}
-
 type rangeRun struct {
-	start numericPart
-	end   numericPart
-	count int
+	first, last string
+	start, end  int
+	count       int
 }
 
 func Reduce(input string, options Options) (string, error) {
+	if options.MaxLines <= 0 {
+		options.MaxLines = DefaultOptions().MaxLines
+	}
+	if options.MaxChars <= 0 {
+		options.MaxChars = DefaultOptions().MaxChars
+	}
 	input = normalizeInput(input)
 	if strings.TrimSpace(input) == "" {
 		return "", nil
@@ -62,19 +59,27 @@ func Reduce(input string, options Options) (string, error) {
 		applied = append(applied, step.name)
 	}
 
-	if next, ok := boundedSampleFilter(current, options); ok {
-		current = next
-		applied = append(applied, "BoundedSample")
+	if !fits(current, options) {
+		if fits(input, options) {
+			return input + "\n", nil
+		}
+		return boundedSample(input, options) + "\n", nil
 	}
-	// 줄어든 것이 없으면 원문 그대로 내보낸다. 요약 푸터는 짧은 출력에서 순수한 증가분이다.
-	if len(applied) == 0 {
-		return input + "\n", nil
+	if len(applied) > 0 {
+		withSummary := current + summary(input, current, applied)
+		if shorter(input, withSummary) && fits(withSummary, options) {
+			return withSummary + "\n", nil
+		}
 	}
+	return current + "\n", nil
+}
 
-	return current + summary(input, current, applied), nil
+func fits(text string, options Options) bool {
+	return strings.Count(text, "\n") < options.MaxLines && utf8.RuneCountInString(text) <= options.MaxChars
 }
 
 func normalizeInput(input string) string {
+	input = strings.ToValidUTF8(input, "�")
 	input = strings.TrimPrefix(input, "\ufeff")
 	input = ansiEscapePattern.ReplaceAllString(input, "")
 	input = strings.ReplaceAll(input, "\r\n", "\n")
@@ -137,7 +142,6 @@ func pathLineGroupFilter(input string, options Options) (string, bool) {
 	if len(lines) < 3 {
 		return "", false
 	}
-	// 모든 줄이 path:line 형식일 때만 묶는다. 다른 줄이 섞이면 순서와 문맥이 깨지므로 적용하지 않는다.
 	groups := map[string][]matchLine{}
 	order := []string{}
 	matches := 0
@@ -262,7 +266,12 @@ func dictionaryTokenFilter(input string, options Options) (string, bool) {
 	if len(tokens) == 0 {
 		return "", false
 	}
-	sort.Slice(tokens, func(i, j int) bool { return len(tokens[i]) > len(tokens[j]) })
+	sort.Slice(tokens, func(i, j int) bool {
+		if len(tokens[i]) == len(tokens[j]) {
+			return tokens[i] < tokens[j]
+		}
+		return len(tokens[i]) > len(tokens[j])
+	})
 	if len(tokens) > 6 {
 		tokens = tokens[:6]
 	}
@@ -276,97 +285,159 @@ func dictionaryTokenFilter(input string, options Options) (string, bool) {
 	return strings.Join(defs, "\n") + "\n" + out, true
 }
 
-func boundedSampleFilter(input string, options Options) (string, bool) {
-	maxLines := options.MaxLines
-	if maxLines <= 0 {
-		maxLines = DefaultOptions().MaxLines
-	}
-	maxChars := options.MaxChars
-	if maxChars <= 0 {
-		maxChars = DefaultOptions().MaxChars
-	}
+func boundedSample(input string, options Options) string {
 	lines := linesOf(input)
-	if len(lines) <= maxLines && len(input) <= maxChars {
-		return "", false
+	focus := focusKeywords(options)
+	errors := []string{"error", "exception", "failed", "fatal", "denied", "panic", "오류", "실패", "에러", "예외", "input limit reached"}
+	warnings := []string{"warning", "경고"}
+	remaining, slots := options.MaxChars, options.MaxLines
+	notice := func(count int) string {
+		return fmt.Sprintf("… <%d lines omitted>", count)
 	}
-	important := importantLines(lines, focusKeywords(options))
-	head := maxLines / 4
-	if head < 6 {
-		head = 6
+	noticeSize := utf8.RuneCountInString(notice(len(lines))) + 1
+	showNotice := len(lines) > 1 && slots > 1 && remaining >= 2*noticeSize
+	if showNotice {
+		remaining -= noticeSize
+		slots--
 	}
-	tail := maxLines / 4
-	if tail < 6 {
-		tail = 6
-	}
-	out := []string{"## head"}
-	out = append(out, take(lines, head)...)
-	if len(important) > 0 {
-		out = append(out, "## important")
-		out = append(out, take(important, maxLines/3)...)
-	}
-	out = append(out, "## tail")
-	out = append(out, takeTail(lines, tail)...)
-	out = append(out, fmt.Sprintf("... <omitted %d lines>", omittedCount(len(lines), head, tail)))
-	result := strings.Join(out, "\n")
-	if len(result) > maxChars {
-		cut := maxChars - 32
-		for cut > 0 && !utf8.RuneStart(result[cut]) {
-			cut--
+	selected := make(map[int]string)
+	diagnostics := make(map[string]bool)
+	keep := func(index int, keyword string) {
+		if len(selected) >= slots || remaining < 1 {
+			return
 		}
-		result = result[:cut] + "\n... <char limit reached>"
+		line := lines[index]
+		if _, exists := selected[index]; exists || diagnostics[line] || strings.TrimSpace(line) == "" {
+			return
+		}
+		if keyword != "" {
+			diagnostics[line] = true
+		}
+		if len(selected) > 0 {
+			remaining--
+		}
+		limit := remaining
+		if len(lines) > 1 && slots > 1 {
+			limit = min(limit, max(1, options.MaxChars/2))
+		}
+		if limit > 0 {
+			text := excerpt(line, keyword, limit)
+			selected[index] = text
+			remaining -= utf8.RuneCountInString(text)
+		}
 	}
-	return result, true
+	for _, keys := range [][]string{focus, errors, warnings} {
+		if len(keys) == 0 {
+			continue
+		}
+		for i := len(lines) - 1; i >= 0 && len(selected) < slots && remaining > 0; i-- {
+			lower := strings.ToLower(lines[i])
+			for _, key := range keys {
+				if strings.Contains(lower, key) {
+					keep(i, key)
+					break
+				}
+			}
+		}
+	}
+	slots = min(slots, len(selected)+max(4, options.MaxLines/3))
+	for i := range lines {
+		if _, ok := selected[i]; !ok || !diagnostics[lines[i]] {
+			continue
+		}
+		if i > 0 {
+			keep(i-1, "")
+		}
+		if i+1 < len(lines) {
+			keep(i+1, "")
+		}
+	}
+	for i := 0; i < len(lines)-i && len(selected) < slots && remaining > 0; i++ {
+		keep(i, "")
+		keep(len(lines)-1-i, "")
+	}
+	out := make([]string, 0, len(selected)+1)
+	if showNotice && len(lines) > len(selected) {
+		out = append(out, notice(len(lines)-len(selected)))
+	}
+	for i := range lines {
+		if text, ok := selected[i]; ok {
+			out = append(out, text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func excerpt(line, keyword string, limit int) string {
+	if utf8.RuneCountInString(line) <= limit {
+		return line
+	}
+	runes := []rune(line)
+	if limit == 1 {
+		return "…"
+	}
+	if keyword == "" {
+		head := limit / 2
+		return string(runes[:head]) + "…" + string(runes[len(runes)-(limit-head-1):])
+	}
+	lower := strings.ToLower(line)
+	pos := utf8.RuneCountInString(lower[:strings.Index(lower, keyword)])
+	start := max(0, pos-max(0, limit-utf8.RuneCountInString(keyword))/3)
+	if start == 0 {
+		return string(runes[:limit-1]) + "…"
+	}
+	start = min(start, len(runes)-limit+1)
+	return "…" + string(runes[start:start+limit-1])
 }
 
 func findSequentialRun(lines []string, start int) rangeRun {
-	best := rangeRun{count: 1}
-	for _, first := range numericCandidates(lines[start]) {
-		current := first
-		count := 1
-		for i := start + 1; i < len(lines); i++ {
-			next, ok := matchingNumber(lines[i], current)
-			if !ok || next.value != current.value+1 {
-				break
-			}
-			current = next
-			count++
-		}
-		if count > best.count {
-			best = rangeRun{start: first, end: current, count: count}
-		}
+	if len(lines)-start < 3 {
+		return rangeRun{}
 	}
-	return best
+	first, second := lines[start], lines[start+1]
+	if len(first) != len(second) {
+		return rangeRun{}
+	}
+	pos := 0
+	for pos < len(first) && first[pos] == second[pos] {
+		pos++
+	}
+	if pos == len(first) || !digit(first[pos]) {
+		return rangeRun{}
+	}
+	left, right := pos, pos+1
+	for left > 0 && digit(first[left-1]) {
+		left--
+	}
+	for right < len(first) && digit(first[right]) {
+		right++
+	}
+	value, err := strconv.Atoi(first[left:right])
+	if err != nil {
+		return rangeRun{}
+	}
+	run := rangeRun{first: first, last: first, start: left, end: right, count: 1}
+	for _, line := range lines[start+1:] {
+		if len(line) != len(first) || line[:left] != first[:left] || line[right:] != first[right:] || !digit(line[left]) {
+			break
+		}
+		next, err := strconv.Atoi(line[left:right])
+		if err != nil || next != value+1 {
+			break
+		}
+		run.last = line
+		run.count++
+		value = next
+	}
+	return run
 }
 
-func numericCandidates(line string) []numericPart {
-	matches := numberPattern.FindAllStringIndex(line, -1)
-	parts := make([]numericPart, 0, len(matches))
-	for _, match := range matches {
-		raw := line[match[0]:match[1]]
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			continue
-		}
-		parts = append(parts, numericPart{prefix: line[:match[0]], suffix: line[match[1]:], raw: raw, value: value, width: len(raw)})
-	}
-	return parts
-}
-
-func matchingNumber(line string, previous numericPart) (numericPart, bool) {
-	for _, candidate := range numericCandidates(line) {
-		if candidate.prefix == previous.prefix && candidate.suffix == previous.suffix && candidate.width == previous.width {
-			return candidate, true
-		}
-	}
-	return numericPart{}, false
+func digit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 func formatRange(run rangeRun) string {
-	end := run.end.raw
-	if run.start.width > 1 {
-		end = fmt.Sprintf("%0*d", run.start.width, run.end.value)
-	}
-	return fmt.Sprintf("%s%s..%s%s (%d lines)", run.start.prefix, run.start.raw, end, run.start.suffix, run.count)
+	return fmt.Sprintf("%s..%s (%d lines)", run.first[:run.end], run.last[run.start:], run.count)
 }
 
 func linesOf(input string) []string {
@@ -378,7 +449,7 @@ func linesOf(input string) []string {
 
 func looksPathish(value string) bool {
 	value = strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
-	if value == "" {
+	if value == "" || strings.Contains(value, ": ") || strings.Contains(value, "://") {
 		return false
 	}
 	return strings.Contains(value, "/") && (strings.Contains(lastPathPart(value), ".") || strings.Contains(value, ":/"))
@@ -405,7 +476,7 @@ func commonPathRoot(paths []string) string {
 	dirs := make([][]string, 0, len(paths))
 	for _, path := range paths {
 		dir, _ := splitPath(path)
-		dirs = append(dirs, strings.Split(strings.Trim(dir, "/"), "/"))
+		dirs = append(dirs, strings.Split(dir, "/"))
 	}
 	if len(dirs) == 0 || len(dirs[0]) == 0 {
 		return ""
@@ -437,9 +508,14 @@ func commonPrefix(values []string) string {
 	}
 	prefix := values[0]
 	for _, value := range values[1:] {
-		for prefix != "" && !strings.HasPrefix(value, prefix) {
-			prefix = prefix[:len(prefix)-1]
+		n := 0
+		for n < len(prefix) && n < len(value) && prefix[n] == value[n] {
+			n++
 		}
+		prefix = prefix[:n]
+	}
+	for len(prefix) > 0 && !utf8.ValidString(prefix) {
+		prefix = prefix[:len(prefix)-1]
 	}
 	return prefix
 }
@@ -450,23 +526,6 @@ func trimPrefixBoundary(prefix string) string {
 		return prefix
 	}
 	return prefix[:idx+1]
-}
-
-func importantLines(lines []string, focus []string) []string {
-	keys := append([]string{"error", "exception", "failed", "fatal", "denied", "warning", "panic"}, focus...)
-	seen := map[string]bool{}
-	out := []string{}
-	for _, line := range lines {
-		lower := strings.ToLower(line)
-		for _, key := range keys {
-			if key != "" && strings.Contains(lower, key) && !seen[line] {
-				out = append(out, line)
-				seen[line] = true
-				break
-			}
-		}
-	}
-	return out
 }
 
 func focusKeywords(options Options) []string {
@@ -481,45 +540,17 @@ func focusKeywords(options Options) []string {
 	return out
 }
 
-func take(values []string, count int) []string {
-	if count < 0 {
-		count = 0
-	}
-	if len(values) <= count {
-		return append([]string{}, values...)
-	}
-	return append([]string{}, values[:count]...)
-}
-
-func takeTail(values []string, count int) []string {
-	if count < 0 {
-		count = 0
-	}
-	if len(values) <= count {
-		return append([]string{}, values...)
-	}
-	return append([]string{}, values[len(values)-count:]...)
-}
-
-func omittedCount(total int, head int, tail int) int {
-	omitted := total - head - tail
-	if omitted < 0 {
-		return 0
-	}
-	return omitted
-}
-
 func shorter(before string, after string) bool {
 	before = strings.TrimSpace(before)
 	after = strings.TrimSpace(after)
-	return after != "" && after != before && len(after) < len(before)
+	return after != "" && len(after) < len(before) && utf8.RuneCountInString(after) < utf8.RuneCountInString(before)
 }
 
 func summary(input string, output string, filters []string) string {
-	return fmt.Sprintf("\n\n--- hef summary ---\nfilters=%s lines=%d->%d chars=%d->%d\n",
+	return fmt.Sprintf("\n\n--- hef summary ---\nfilters=%s lines=%d->%d chars=%d->%d",
 		strings.Join(filters, "+"),
 		len(linesOf(input)),
 		len(linesOf(output)),
-		len(input),
-		len(output))
+		utf8.RuneCountInString(input),
+		utf8.RuneCountInString(output))
 }

@@ -48,7 +48,7 @@ some-command | hef
 ```
 ## どう縮むか
 
-`hef` は 7 つの折りたたみパスを実行し、各パスは結果が実際に短くなる場合のみ適用され、最後に 1 行のサマリーフッターを付加します。何も短くならなかった場合は、入力をフッターなしでそのまま出力します。以下の例はすべて実際の `hef` 出力です。
+`hef` は改行を統一し、ANSI エスケープシーケンス、NUL バイト、行末の空白を取り除きます。各フィルターは出力が短くなる場合に適用します。本文とフッターを合わせて正規化後の入力より短く、両方の出力上限に収まる場合にだけ、`--- hef summary ---` の下に適用したフィルターと行数・文字数を表示します。以下は実際の `hef` の出力です。
 
 ### 1. 繰り返し行
 
@@ -171,9 +171,6 @@ $prefix1alpha.bin
 $prefix1beta.log
 $prefix1gamma.tmp
 $prefix1delta.dat
-
---- hef summary ---
-filters=CommonPrefix lines=4->5 chars=154->109
 ```
 
 ### 6. 辞書トークン
@@ -191,14 +188,11 @@ $t1=550e8400-e29b-41d4-a716-446655440000
 ref $t1 start
 mid $t1 more
 end $t1 tail
-
---- hef summary ---
-filters=DictionaryToken lines=3->4 chars=138->80
 ```
 
 ### 7. 上限付きサンプリング
 
-出力が行の上限（`-max-lines`）を超えると、`hef` は先頭のサンプルと末尾のサンプルを残し、中間を捨てつつ、失われては困る重要な行（`error`、`fatal`、`panic` など）は救い出します。8 行目がエラーである次の 15 行に `hef -max-lines 10` を適用すると:
+出力が行数の上限（`-max-lines`）または文字数の上限（`-max-chars`）を超えると、正規化後の入力から `-focus` に一致する行、エラー（韓国語のメッセージを含む）、警告、先頭と末尾の行を優先的に選びます。選ばれた行は元の順序で出力します。以下は 15 行に `hef -max-lines 10` を適用した例です。
 
 ```text
 starting build pipeline
@@ -219,44 +213,32 @@ cleaning temporary workspace
 ```
 
 ```text
-## head
+… <10 lines omitted>
 starting build pipeline
-loading dependency graph
-resolving module versions
-compiling core package
-linking shared objects
-generating documentation
-## important
+optimizing image assets
 ERROR undefined symbol in audio engine
-## tail
-measuring code coverage
-packaging release archive
-signing platform binaries
-uploading to artifact store
-notifying release channel
+running unit tests
 cleaning temporary workspace
-... <omitted 3 lines>
-
---- hef summary ---
-filters=BoundedSample lines=15->17 chars=386->394
 ```
 
-`ERROR` 行は `## important` ブロックに救い出されるため、失敗が静かに消えることはありません。
+出力上限にはサマリーフッターも含まれます。文字数は Unicode コードポイント単位で数え、最後の改行は除きます。入力が `-max-input-bytes` を超えると、先頭と末尾の一部を残し、中間を省略したことを示します。
 
-いずれのパスが実行される前に、入力は正規化されます。ANSI カラーエスケープ、NUL バイト、CR/CRLF 改行、行末の空白が除去されます。いずれかのフィルタが動作した場合、どのフィルタが動作し行数・文字数がどれだけ削減されたかを示す `--- hef summary ---` フッターが出力末尾に付加されます。
 ## アップデート
 
 ```sh
 hef update
 hef update --check
 ```
+
+`hef update --check` は新しいバージョンがあるか確認し、`hef update` は現在より新しいバージョンだけをインストールします。配布ファイル名を確認し、SHA-256 ハッシュが提供されている場合は検証します。インストールスクリプトとアップデートコマンドは、インストール先の一時ファイルへのダウンロードが完了してから既存の実行ファイルを置き換えます。
+
 ## オプション
 
 | Flag                | Default   | Description |
 | ------------------- | --------- | ----------- |
 | `-max-lines`        | `160`     | 最大出力行数 |
-| `-max-chars`        | `12000`   | 最大出力文字数 |
-| `-max-input-bytes`  | `4194304` | 圧縮前に読む最大バイト数 |
+| `-max-chars`        | `12000`   | 最大出力文字数（Unicode コードポイント単位） |
+| `-max-input-bytes`  | `4194304` | 入力の先頭と末尾から保持する最大バイト数 |
 | `-focus`            | _(none)_  | 優先して残すキーワード |
 | `-raw-on-fail`      | `true`    | 縮小に失敗した場合に原文を出力 |
 | `-version`          | `false`   | バージョンを表示 |

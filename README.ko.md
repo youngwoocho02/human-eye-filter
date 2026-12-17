@@ -48,7 +48,7 @@ some-command | hef
 ```
 ## 어떻게 줄어드나
 
-`hef`는 7개의 접기 패스를 실행하며, 각 패스는 결과가 실제로 짧아질 때만 적용되고, 마지막에 한 줄짜리 요약 푸터를 붙입니다. 짧아진 것이 없으면 입력을 푸터 없이 그대로 내보냅니다. 아래 예시는 모두 실제 `hef` 출력입니다.
+`hef`는 줄바꿈을 통일하고 ANSI 이스케이프 시퀀스, NUL 바이트, 줄 끝 공백을 제거합니다. 각 필터는 결과가 짧아질 때 적용합니다. 본문과 요약을 합쳐 정규화한 원문보다 짧고 두 출력 한도 이내일 때만 `--- hef summary ---` 아래에 적용한 필터와 줄·문자 수를 표시합니다. 아래 예시는 모두 실제 `hef` 출력입니다.
 
 ### 1. 반복되는 줄
 
@@ -171,9 +171,6 @@ $prefix1alpha.bin
 $prefix1beta.log
 $prefix1gamma.tmp
 $prefix1delta.dat
-
---- hef summary ---
-filters=CommonPrefix lines=4->5 chars=154->109
 ```
 
 ### 6. Dictionary 토큰
@@ -191,14 +188,11 @@ $t1=550e8400-e29b-41d4-a716-446655440000
 ref $t1 start
 mid $t1 more
 end $t1 tail
-
---- hef summary ---
-filters=DictionaryToken lines=3->4 chars=138->80
 ```
 
 ### 7. 한도 기반 샘플링
 
-출력이 줄 한도(`-max-lines`)를 초과하면 `hef`는 머리 부분 샘플과 꼬리 부분 샘플을 남기고 중간을 버리되, 사라지면 안 되는 중요한 줄(`error`, `fatal`, `panic` 등)은 건져냅니다. 8번째 줄이 에러인 다음 15줄에 `hef -max-lines 10`을 적용하면:
+출력이 줄 한도(`-max-lines`)나 문자 한도(`-max-chars`)를 넘으면 정규화한 원문에서 `-focus` 키워드가 들어간 줄, 오류(한국어 오류 메시지 포함), 경고, 앞뒤 줄을 우선 골라 원래 순서대로 출력합니다. 다음 15줄에 `hef -max-lines 10`을 적용한 예입니다.
 
 ```text
 starting build pipeline
@@ -219,44 +213,32 @@ cleaning temporary workspace
 ```
 
 ```text
-## head
+… <10 lines omitted>
 starting build pipeline
-loading dependency graph
-resolving module versions
-compiling core package
-linking shared objects
-generating documentation
-## important
+optimizing image assets
 ERROR undefined symbol in audio engine
-## tail
-measuring code coverage
-packaging release archive
-signing platform binaries
-uploading to artifact store
-notifying release channel
+running unit tests
 cleaning temporary workspace
-... <omitted 3 lines>
-
---- hef summary ---
-filters=BoundedSample lines=15->17 chars=386->394
 ```
 
-`ERROR` 줄이 `## important` 블록으로 건져올려져, 실패가 조용히 사라지지 않습니다.
+두 출력 한도에는 요약이 포함됩니다. 문자 수는 유니코드 코드 포인트 단위로 세며 마지막 줄바꿈은 제외합니다. 입력이 `-max-input-bytes`를 넘으면 앞뒤를 나눠 보존하고 중간을 생략했다고 표시합니다.
 
-어떤 패스가 돌기 전에 입력은 정규화됩니다. ANSI 색상 이스케이프, NUL 바이트, CR/CRLF 줄바꿈, 줄 끝 공백이 제거됩니다. 필터가 하나라도 동작하면 어떤 필터가 동작했고 줄/문자 수가 얼마나 줄었는지 알려주는 `--- hef summary ---` 푸터가 출력 끝에 붙습니다.
 ## 업데이트
 
 ```sh
 hef update
 hef update --check
 ```
+
+`hef update --check`는 새 버전이 있는지 확인하고, `hef update`는 더 최신인 버전만 설치합니다. 업데이트할 파일의 이름을 확인하고 SHA-256 해시가 제공되면 검증합니다. 설치 스크립트와 업데이트 명령은 설치 폴더의 임시 파일에 다운로드를 마친 뒤 기존 실행 파일을 교체합니다.
+
 ## 옵션
 
 | Flag                | Default   | Description |
 | ------------------- | --------- | ----------- |
 | `-max-lines`        | `160`     | 최대 출력 줄 수 |
-| `-max-chars`        | `12000`   | 최대 출력 문자 수 |
-| `-max-input-bytes`  | `4194304` | 줄이기 전에 읽을 최대 원본 바이트 |
+| `-max-chars`        | `12000`   | 최대 출력 문자 수(유니코드 코드 포인트 기준) |
+| `-max-input-bytes`  | `4194304` | 입력의 앞뒤에서 보존할 최대 바이트 수 |
 | `-focus`            | _(none)_  | 우선 보존할 키워드 |
 | `-raw-on-fail`      | `true`    | 줄이기 실패 시 원본 출력 |
 | `-version`          | `false`   | 버전 출력 |
